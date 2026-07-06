@@ -171,8 +171,16 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
             }
 
             $responseType          = $responseParams['response_message'];
-            $signature             = $responseParams['signature'];
+            $signature             = isset($responseParams['signature']) ? $responseParams['signature'] : '';
             $responseOrderId       = $responseParams['merchant_reference'];
+
+            // Reject empty or missing signatures immediately — a valid gateway response always has a signature
+            if (empty($signature)) {
+                $responseMessage = 'Invalid request: missing or empty signature';
+                $this->aps_helper->log('SECURITY: Rejected request with empty/missing signature for order ' . $id_order . ' (mode=' . $responseMode . ')');
+                $this->aps_order->onHoldOrder($responseMessage);
+                return false;
+            }
             $responseStatus        = isset($responseParams['status']) ? $responseParams['status'] : '';
             $responseCode          = isset($responseParams['response_code']) ? $responseParams['response_code'] : '';
             $responseStatusMessage = $responseType;
@@ -188,6 +196,17 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
             $signature_type = 'regular';
             if (!empty($payment_method) && $payment_method === ApsConstant::APS_PAYMENT_METHOD_APPLE_PAY) {
                 $signature_type = 'apple_pay';
+            }
+
+            // Defense-in-depth: Reject requests where digital_wallet claims APPLE_PAY but the
+            // stored payment method for this order is NOT Apple Pay. This prevents key confusion
+            // attacks where an attacker tries to force Apple Pay signature verification on non-Apple Pay orders.
+            if (isset($responseParams['digital_wallet']) && strtoupper($responseParams['digital_wallet']) === 'APPLE_PAY'
+                && !empty($payment_method) && $payment_method !== ApsConstant::APS_PAYMENT_METHOD_APPLE_PAY) {
+                $responseMessage = 'Invalid request: digital_wallet mismatch with order payment method';
+                $this->aps_helper->log('SECURITY: Rejected request with digital_wallet=APPLE_PAY but stored payment_method=' . $payment_method . ' for order ' . $id_order);
+                $this->aps_order->onHoldOrder($responseMessage);
+                return false;
             }
 
             // For webhook commands, also derive channel from stored payment method (already set above)
