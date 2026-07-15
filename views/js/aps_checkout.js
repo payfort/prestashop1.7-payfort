@@ -712,7 +712,15 @@ $( document.body ).on(
                         down_payment : down_payment,
                         wallet_amount : wallet_amount,
                         cashback_amount : cashback_amount,
-                        action   : 'valu_customer_verify'
+                        action   : 'valu_customer_verify',
+                        // CSRF token — sourced from the PrestaShop static token
+                        // bound to the shopper's session cookie. Attached so the
+                        // server-side CSRF guard on the Valu endpoints accepts
+                        // legitimate same-origin AJAX from the checkout page.
+                        csrf_token : (typeof prestashop !== 'undefined' && prestashop.token)
+                            ? prestashop.token
+                            : ((typeof static_token !== 'undefined') ? static_token
+                                : ((typeof token !== 'undefined') ? token : ''))
                     },
                     beforeSend: function () {
                         $('.valu_customer_verify').attr('disabled', true);
@@ -756,7 +764,15 @@ $( document.body ).on(
                 type:'POST',
                 data:{
                     otp      : otp,
-                    action   : 'valu_otp_verify'
+                    action   : 'valu_otp_verify',
+                    // CSRF token — sourced from the PrestaShop static token
+                    // bound to the shopper's session cookie. Attached so the
+                    // server-side CSRF guard on valu_otp_verify accepts
+                    // legitimate same-origin AJAX from the checkout page.
+                    csrf_token : (typeof prestashop !== 'undefined' && prestashop.token)
+                        ? prestashop.token
+                        : ((typeof static_token !== 'undefined') ? static_token
+                            : ((typeof token !== 'undefined') ? token : ''))
                 },
                 success: function(response) {
                     $( '.aps-loader' ).hide();
