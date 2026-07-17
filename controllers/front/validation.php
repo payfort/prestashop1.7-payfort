@@ -64,6 +64,11 @@ class AmazonpaymentservicesValidationModuleFrontController extends ModuleFrontCo
         $aps_params = Tools::getAllValues();
         if (isset($aps_params['action'])) {
             if ($aps_params['action'] == 'checkout') {
+                // CSRF protection — the checkout endpoint validates the cart,
+                // creates an order, and persists attacker-controllable payment
+                // method / integration type metadata. Reject cross-site
+                // forgeries against the victim's active PrestaShop session.
+                $this->enforceCsrfOrJsonError('checkout');
                 $this->postApsPayment();
             } elseif ($aps_params['action'] == 'offline_response') {
                 $this->responseOffline();
@@ -91,14 +96,29 @@ class AmazonpaymentservicesValidationModuleFrontController extends ModuleFrontCo
                 $this->enforceCsrfOrJsonError('valu_otp_verify');
                 $this->valuOtpVerify();
             } elseif ($aps_params['action'] == 'validate_apple_url') {
+                // CSRF protection — validateApplePayUrl issues an outbound
+                // TLS-authenticated call using the merchant's Apple Pay
+                // certificate. Block cross-site forgeries.
+                $this->enforceCsrfOrJsonError('validate_apple_url');
                 $this->validateAppleUrl();
             } elseif ($aps_params['action'] == 'send_apple_payment_aps') {
+                // CSRF protection — this endpoint submits Apple Pay payment
+                // data against the victim's active APS Apple Pay order and
+                // invokes initApplePayPayment(); reject cross-site posts.
+                $this->enforceCsrfOrJsonError('send_apple_payment_aps');
                 $this->sendApplePaymentToAps();
             } elseif ($aps_params['action']  == 'create_cart_order') {
                 $this->createCartOrder();
             } elseif ($aps_params['action'] == 'get_apple_pay_cart_data') {
+                // CSRF protection — do not let attackers probe the victim's
+                // cart totals / configured currency / address existence.
+                $this->enforceCsrfOrJsonError('get_apple_pay_cart_data');
                 $this->getApplePayCartValues();
             } elseif ($aps_params['action'] == 'validate_apple_pay_shipping_address') {
+                // CSRF protection — this endpoint mutates the victim's cart
+                // (address_delivery / address_invoice / delivery_option), so
+                // block cross-site forgeries.
+                $this->enforceCsrfOrJsonError('validate_apple_pay_shipping_address');
                 $this->validateApplePayShippingAddress();
             } elseif ($aps_params['action'] == 'displayError') {
                 $this->displayError();

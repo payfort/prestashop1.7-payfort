@@ -468,7 +468,20 @@ var amazonpaymentservices = (function () {
                 })
                 .serialize() + '&action=checkout';
 
+            // CSRF token — sourced from the PrestaShop static token bound to
+            // the shopper's session cookie. Attached so the server-side CSRF
+            // guard on action=checkout accepts legitimate same-origin AJAX
+            // from the checkout page.
+            var aps_csrf_token = (typeof prestashop !== 'undefined' && prestashop.token)
+                ? prestashop.token
+                : ((typeof static_token !== 'undefined') ? static_token
+                    : ((typeof token !== 'undefined') ? token : ''));
+            if (aps_csrf_token) {
+                fdata += '&csrf_token=' + encodeURIComponent(aps_csrf_token);
+            }
+
             $('#alert_no_phone_number').remove();
+
 			$.ajax({
                 url : aps_front_controller,
                 type: 'POST',

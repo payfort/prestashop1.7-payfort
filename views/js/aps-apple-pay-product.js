@@ -34,7 +34,29 @@
 	 * should reside in this file.
 	 */
 	var debug = false;
+
+	// Resolve the PrestaShop CSRF token bound to the shopper's session cookie.
+	// Attached to every APS Apple Pay AJAX/POST so the server-side CSRF guard
+	// accepts legitimate same-origin submissions from the product page while
+	// blocking cross-site forgeries.
+	function apsGetCsrfToken() {
+		if (typeof prestashop !== 'undefined' && prestashop.token) {
+			return prestashop.token;
+		}
+		if (typeof static_token !== 'undefined' && static_token) {
+			return static_token;
+		}
+		if (typeof token !== 'undefined' && token) {
+			return token;
+		}
+		var tokenElement = $('meta[name="csrf-token"]').attr('content')
+			|| $('input[name="token"]').val()
+			|| $('input[name="_token"]').val();
+		return tokenElement || '';
+	}
+
 	$( document ).ready(function() {
+
 		displayApplePayBuyBtn();
 		function displayApplePayBuyBtn() {
 			if (window.ApplePaySession) {
@@ -192,7 +214,10 @@
 		                dataType: 'json',
 		                data: {
 							action: 'validate_apple_url',
-							apple_url
+							apple_url,
+							// CSRF token — required by the server-side CSRF
+							// guard on the Apple Pay endpoints.
+							csrf_token: apsGetCsrfToken()
 						},
 		                success: function (data){
 							if ( ! data) {
@@ -256,7 +281,11 @@
 		                dataType: 'json',
 		                data: {
 							action: 'validate_apple_pay_shipping_address',
-							address_obj
+							address_obj,
+							// CSRF token — this endpoint mutates the victim's
+							// cart shipping/invoice address; server-side CSRF
+							// guard now requires csrf_token to accept.
+							csrf_token: apsGetCsrfToken()
 						},
 						async: false,
 		                success: function (data){
@@ -364,6 +393,11 @@
 			var response  = {};
 			response.data = JSON.stringify( { "data" : data} );
 			response.action = 'send_apple_payment_aps';
+			// CSRF token — this form submits as a top-level POST that
+			// navigates the whole page, so we cannot rely on a header.
+			// Include csrf_token as a hidden form field so the server-side
+			// CSRF guard on send_apple_payment_aps accepts the submission.
+			response.csrf_token = apsGetCsrfToken();
 			$.each(
 				response,
 				function (k, v) {
@@ -422,7 +456,11 @@ jQuery(document).ready(function() {
 			url:		aps_front_controller,
 			data: {
 				action: 'get_apple_pay_cart_data',
-				exec_from: 'cart_page'
+				exec_from: 'cart_page',
+				// CSRF token — server-side guard on
+				// get_apple_pay_cart_data now requires this to accept
+				// legitimate same-origin AJAX from the product page.
+				csrf_token: apsGetCsrfToken()
 			},
 			dataType:   'json',
 			async:      false,
