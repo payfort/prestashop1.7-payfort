@@ -729,14 +729,20 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
             $retarr['confirmation_en'] = $response['installment_data']['confirmation_message_en'];
             $retarr['confirmation_ar'] = $response['installment_data']['confirmation_message_ar'];
         } else {
+            // Security: the gateway-supplied error message is rendered
+            // client-side via .html(response.message) in aps_checkout.js.
+            // Escape it through the same choke-point as the success-path
+            // fields so a tampered upstream response cannot inject arbitrary
+            // HTML/JS into the checkout DOM.
             $retarr['status']  = 'error';
-            $retarr['message'] = $response['message'];
+            $retarr['message'] = $this->apsEscapeHtml(isset($response['message']) ? $response['message'] : '');
         }
         return $retarr;
     }
 
     /**
     * Valu verify customer
+
     *
     * @return array
     */
