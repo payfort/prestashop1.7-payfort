@@ -68,7 +68,7 @@ var apsPayment = (function () {
             var iFrameContent  = 'pf_iframe_content';
             var paymentFormId  = '#aps_merchant_payment_form';
 
-            $( '<iframe name="' + frame_selector + '" id="' + frame_selector + '" height="650px" frameborder="0" scrolling="no" style="display:none" onload="apsPayment.'+payment_method+'iframeLoaded(this)" ></iframe>' ).appendTo( $(iFrame).find( '#' + iFrameContent ) );
+            $( '<iframe name="' + frame_selector + '" id="' + frame_selector + '" height="650px" frameborder="0" scrolling="no" style="display:none" sandbox="allow-forms allow-scripts allow-same-origin allow-top-navigation allow-popups" onload="apsPayment.'+payment_method+'iframeLoaded(this)" ></iframe>' ).appendTo( $(iFrame).find( '#' + iFrameContent ) );
             $(iFrame).find( '.aps-iframe-spin' ).show();
             $(iFrame).find( '.aps-iframe-close' ).hide();
             $(iFrame).find( '#' + frame_selector ).attr( "src",  response.url );
