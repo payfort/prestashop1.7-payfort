@@ -247,9 +247,11 @@ class AmazonpaymentservicesHelper extends AmazonpaymentservicesSuper
                 }
             }
 
+            // Fail closed: never return a predictable value. An empty result is
+            // treated as a verification failure by every response verifier.
             if (empty($sha_phrase)) {
-                $this->log('Signature calculation attempted with empty SHA phrase (type=' . $type . ', signType=' . $signType . ')');
-                return '__INVALID_EMPTY_SECRET__';
+                $this->log('SECURITY: Signature calculation attempted with empty SHA phrase (type=' . $type . ', signType=' . $signType . ')', true);
+                return '';
             }
 
             $shaString = $sha_phrase . $shaString . $sha_phrase;
@@ -264,15 +266,31 @@ class AmazonpaymentservicesHelper extends AmazonpaymentservicesSuper
             }
 
             // If no valid hash algorithm was matched, the signature is still empty.
-            // Return a sentinel to prevent empty-matches-empty bypass.
+            // Fail closed: callers must treat an empty signature as invalid.
             if (empty($signature)) {
-                $this->log('Signature calculation failed: unrecognized or empty hash algorithm "' . $hash_algorithm . '" (type=' . $type . ', signType=' . $signType . ')');
-                return '__INVALID_EMPTY_SECRET__';
+                $this->log('SECURITY: Signature calculation failed: unrecognized or empty hash algorithm "' . $hash_algorithm . '" (type=' . $type . ', signType=' . $signType . ')', true);
+                return '';
             }
         } catch ( Exception $e ) {
-            $this->log("calculateSignature error " . $e->getMessage());
+            $this->log("calculateSignature error " . $e->getMessage(), true);
+            return '';
         }
         return $signature;
+    }
+
+    /**
+     * Verify a gateway response signature. Fails closed when either side is empty.
+     *
+     * @param string $calculated signature computed locally
+     * @param string $received   signature sent by the caller
+     * @return bool
+     */
+    public function isValidResponseSignature($calculated, $received)
+    {
+        if (!is_string($calculated) || !is_string($received) || $calculated === '' || $received === '') {
+            return false;
+        }
+        return hash_equals(strtolower($calculated), strtolower($received));
     }
 
     /**

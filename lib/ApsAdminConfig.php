@@ -281,6 +281,20 @@ class ApsAdminConfig extends Module
         if (empty($configValue)) {
             $this->error_output .= $this->displayError($this->l('Response SHA phrase is missing.'));
         }
+
+        // Apple Pay uses its own credentials; when it is enabled they must all be set,
+        // otherwise Apple Pay callbacks cannot be verified.
+        if ((string) Tools::getValue('apple_pay_status') === '1') {
+            if (empty((string) Tools::getValue('apple_pay_access_code'))) {
+                $this->error_output .= $this->displayError($this->l('Apple Pay access code is missing.'));
+            }
+            if (empty((string) Tools::getValue('apple_pay_request_sha_phrase'))) {
+                $this->error_output .= $this->displayError($this->l('Apple Pay request SHA phrase is missing.'));
+            }
+            if (empty((string) Tools::getValue('apple_pay_response_sha_phrase'))) {
+                $this->error_output .= $this->displayError($this->l('Apple Pay response SHA phrase is missing.'));
+            }
+        }
     }
 
     /**

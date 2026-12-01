@@ -241,10 +241,10 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
                 }
             }
 
-            // check the signature
-            if (strtolower($calculateSignature) !== strtolower($signature)) {
+            // check the signature (fails closed if the local signature could not be computed)
+            if (!$this->aps_helper->isValidResponseSignature($calculateSignature, $signature)) {
                 $responseMessage = $this->module->l('Invalid Singature');
-                $this->aps_helper->log(sprintf('Invalid Signature. Calculated Signature: %1s, Response Signature: %2s', $calculateSignature, $signature));
+                $this->aps_helper->log('SECURITY: Invalid response signature for order ' . $id_order . ' (mode=' . $responseMode . ', type=' . $signature_type . ', computed_empty=' . ($calculateSignature === '' ? 'yes' : 'no') . ')', true);
                 // There is a problem in the response we got — always reject invalid signatures
                 $this->aps_order->onHoldOrder($responseMessage);
                 return false;
