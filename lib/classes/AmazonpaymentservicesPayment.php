@@ -171,8 +171,16 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
             }
 
             $responseType          = $responseParams['response_message'];
-            $signature             = $responseParams['signature'];
+            $signature             = isset($responseParams['signature']) ? $responseParams['signature'] : '';
             $responseOrderId       = $responseParams['merchant_reference'];
+
+            // Reject empty or missing signatures immediately — a valid gateway response always has a signature
+            if (empty($signature)) {
+                $responseMessage = 'Invalid request: missing or empty signature';
+                $this->aps_helper->log('SECURITY: Rejected request with empty/missing signature for order ' . $id_order . ' (mode=' . $responseMode . ')');
+                $this->aps_order->onHoldOrder($responseMessage);
+                return false;
+            }
             $responseStatus        = isset($responseParams['status']) ? $responseParams['status'] : '';
             $responseCode          = isset($responseParams['response_code']) ? $responseParams['response_code'] : '';
             $responseStatusMessage = $responseType;
@@ -188,6 +196,17 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
             $signature_type = 'regular';
             if (!empty($payment_method) && $payment_method === ApsConstant::APS_PAYMENT_METHOD_APPLE_PAY) {
                 $signature_type = 'apple_pay';
+            }
+
+            // Defense-in-depth: Reject requests where digital_wallet claims APPLE_PAY but the
+            // stored payment method for this order is NOT Apple Pay. This prevents key confusion
+            // attacks where an attacker tries to force Apple Pay signature verification on non-Apple Pay orders.
+            if (isset($responseParams['digital_wallet']) && strtoupper($responseParams['digital_wallet']) === 'APPLE_PAY'
+                && !empty($payment_method) && $payment_method !== ApsConstant::APS_PAYMENT_METHOD_APPLE_PAY) {
+                $responseMessage = 'Invalid request: digital_wallet mismatch with order payment method';
+                $this->aps_helper->log('SECURITY: Rejected request with digital_wallet=APPLE_PAY but stored payment_method=' . $payment_method . ' for order ' . $id_order);
+                $this->aps_order->onHoldOrder($responseMessage);
+                return false;
             }
 
             // For webhook commands, also derive channel from stored payment method (already set above)
@@ -222,10 +241,10 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
                 }
             }
 
-            // check the signature
-            if (strtolower($calculateSignature) !== strtolower($signature)) {
+            // check the signature (fails closed if the local signature could not be computed)
+            if (!$this->aps_helper->isValidResponseSignature($calculateSignature, $signature)) {
                 $responseMessage = $this->module->l('Invalid Singature');
-                $this->aps_helper->log(sprintf('Invalid Signature. Calculated Signature: %1s, Response Signature: %2s', $calculateSignature, $signature));
+                $this->aps_helper->log('SECURITY: Invalid response signature for order ' . $id_order . ' (mode=' . $responseMode . ', type=' . $signature_type . ', computed_empty=' . ($calculateSignature === '' ? 'yes' : 'no') . ')', true);
                 // There is a problem in the response we got — always reject invalid signatures
                 $this->aps_order->onHoldOrder($responseMessage);
                 return false;
@@ -625,6 +644,12 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
             $months_text    = $this->module->l('Months', 'amazonpaymentservicespayment');
             $month_text     = $this->module->l('Month', 'amazonpaymentservicespayment');
 
+            // Security: All gateway-supplied strings that end up in HTML markup
+            // MUST be escaped before interpolation. The upstream response is not
+            // trusted and could be tampered with in transit; without escaping,
+            // the returned plans_html / plan_info / issuer_info strings are
+            // injected into the DOM via .html(...) and would execute arbitrary
+            // HTML/JS in the shopper's browser.
             $plans_html = "<div class='emi_carousel'>";
             if (! empty($all_plans)) {
                 $plans_html .= $pay_full_payment;
@@ -632,15 +657,29 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
                 $currency   = $this->aps_helper->getGatewayCurrencyCode();
                 $currency   = strtoupper($currency);
 
+                $safe_issuer_code = $this->apsEscapeHtml($response['installment_data']['issuer_code']);
+
                 foreach ($all_plans as $key => $plan) {
                     $interest    = $this->aps_helper->convertIntToDecimalAmount($plan['fee_display_value'], $currency);
-                    $interest_info = $interest . ('Percentage' === $plan['fees_type'] ? '%' : '') . ' ' . $interest_text;
+                    $fees_type   = isset($plan['fees_type']) ? $plan['fees_type'] : '';
+                    $interest_info = $interest . ('Percentage' === $fees_type ? '%' : '') . ' ' . $interest_text;
+
+                    $safe_interest_info      = $this->apsEscapeHtml($interest_info);
+                    $safe_amount_per_month   = $this->apsEscapeHtml(isset($plan['amountPerMonth']) ? $plan['amountPerMonth'] : '');
+                    $safe_plan_code          = $this->apsEscapeHtml(isset($plan['plan_code']) ? $plan['plan_code'] : '');
+                    $safe_installments       = $this->apsEscapeHtml(isset($plan['number_of_installment']) ? $plan['number_of_installment'] : '');
+                    $safe_currency_code      = $this->apsEscapeHtml(isset($plan['currency_code']) ? $plan['currency_code'] : '');
+                    $safe_interest           = $this->apsEscapeHtml($interest);
+                    $safe_months_text        = $this->apsEscapeHtml($months_text);
+                    $safe_month_text         = $this->apsEscapeHtml($month_text);
+                    $safe_interest_text      = $this->apsEscapeHtml($interest_text);
+                    $percent_suffix          = 'Percentage' === $fees_type ? '%' : '';
 
                     $plans_html .= "<div class='slide'>
-                        <div class='emi_box' data-interest ='" . $interest_info . "' data-amount='" . $plan['amountPerMonth'] . "' data-plan-code='" . $plan['plan_code'] . "' data-issuer-code='" . $response['installment_data']['issuer_code'] . "' >
-                            <p class='installment'>" . $plan['number_of_installment'] .$months_text ."</p>
-                            <p class='emi'><strong>" . ($plan['amountPerMonth']) . '</strong> ' . $plan['currency_code'] . "/".$month_text."</p>
-                            <p class='int_rate'>" . $interest . ('Percentage' === $plan['fees_type'] ? '%' : '') . ' ' . $interest_text . '</p>
+                        <div class='emi_box' data-interest ='" . $safe_interest_info . "' data-amount='" . $safe_amount_per_month . "' data-plan-code='" . $safe_plan_code . "' data-issuer-code='" . $safe_issuer_code . "' >
+                            <p class='installment'>" . $safe_installments . $safe_months_text . "</p>
+                            <p class='emi'><strong>" . $safe_amount_per_month . '</strong> ' . $safe_currency_code . "/" . $safe_month_text . "</p>
+                            <p class='int_rate'>" . $safe_interest . $percent_suffix . ' ' . $safe_interest_text . '</p>
                         </div>
                     </div>';
                 }
@@ -652,25 +691,36 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
             $issuer_text        = $response['installment_data'][ 'issuer_name_' . $this->aps_config->getLanguage() ];
             $issuer_logo        = $response['installment_data'][ 'issuer_logo_' . $this->aps_config->getLanguage() ];
 
+            // Security: validate URL fields against safe http(s) schemes before
+            // embedding into href / src attributes. This blocks
+            // javascript:/data:/vbscript: schemes and other attribute-injection
+            // payloads from ever reaching the DOM.
+            $safe_terms_url  = $this->apsSanitizeHttpUrl($terms_url);
+            $safe_issuer_logo = $this->apsSanitizeHttpUrl($issuer_logo);
+
             $terms_text         = '';
-            if ($this->aps_config->getInstallmentsIssuerLogo()) {
-                $terms_text .= "<img src='" . $issuer_logo . "' class='issuer-logo'/>";
+            if ($this->aps_config->getInstallmentsIssuerLogo() && '' !== $safe_issuer_logo) {
+                $terms_text .= "<img src='" . $this->apsEscapeHtml($safe_issuer_logo) . "' class='issuer-logo'/>";
             }
 
             $terms_text        .= $this->module->l('I agree with the installment', 'amazonpaymentservicespayment');
-            $terms_text        .= ' <a target="_blank" href="' . $terms_url . '">';
-            $terms_text        .= $this->module->l('terms and condition', 'amazonpaymentservicespayment');
-            $terms_text        .= '</a> ';
+            if ('' !== $safe_terms_url) {
+                $terms_text    .= ' <a target="_blank" href="' . $this->apsEscapeHtml($safe_terms_url) . '">';
+                $terms_text    .= $this->module->l('terms and condition', 'amazonpaymentservicespayment');
+                $terms_text    .= '</a> ';
+            } else {
+                $terms_text    .= ' ' . $this->module->l('terms and condition', 'amazonpaymentservicespayment') . ' ';
+            }
             $terms_text        .= $this->module->l('to proceed with the transaction', 'amazonpaymentservicespayment');
 
             //$terms_text        .= $this->module->l('I agree with the installment <a target="_blank" href="%s">terms and condition</a> to proceed with the transaction');
             $plan_info          = '<input type="checkbox" name="installment_term" id="installment_term"/>' . $terms_text;
             $plan_info         .= '<div><label class="aps_installment_terms_error aps_error"></label></div>';
-            $plan_info         .= '<p> ' . $processing_content . '</p>';
+            $plan_info         .= '<p> ' . $this->apsEscapeHtml($processing_content) . '</p>';
 
             $issuer_info = '';
             if ($this->aps_config->getInstallmentsIssuerName()) {
-                $issuer_info .= "<div class='issuer_info'> <p> " .$this->module->l('Issuer Name', 'amazonpaymentservicespayment')." : ". $issuer_text . '</p> </div>';
+                $issuer_info .= "<div class='issuer_info'> <p> " . $this->apsEscapeHtml($this->module->l('Issuer Name', 'amazonpaymentservicespayment')) . " : " . $this->apsEscapeHtml($issuer_text) . '</p> </div>';
             }
 
             $retarr['plans_html'] = $plans_html;
@@ -679,14 +729,20 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
             $retarr['confirmation_en'] = $response['installment_data']['confirmation_message_en'];
             $retarr['confirmation_ar'] = $response['installment_data']['confirmation_message_ar'];
         } else {
+            // Security: the gateway-supplied error message is rendered
+            // client-side via .html(response.message) in aps_checkout.js.
+            // Escape it through the same choke-point as the success-path
+            // fields so a tampered upstream response cannot inject arbitrary
+            // HTML/JS into the checkout DOM.
             $retarr['status']  = 'error';
-            $retarr['message'] = $response['message'];
+            $retarr['message'] = $this->apsEscapeHtml(isset($response['message']) ? $response['message'] : '');
         }
         return $retarr;
     }
 
     /**
     * Valu verify customer
+
     *
     * @return array
     */
@@ -1760,6 +1816,62 @@ class AmazonpaymentservicesPayment extends AmazonpaymentservicesSuper
         } catch (Exception $e) {
             $this->aps_helper->log('Check Status error for #: '. $id_order . ' : ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Escape a scalar (or scalar-castable) value for safe inclusion in HTML
+     * output — both element bodies and single/double-quoted attributes.
+     *
+     * This is the single choke-point every gateway-supplied installment field
+     * MUST pass through before being interpolated into a returned HTML
+     * fragment. It uses ENT_QUOTES to escape both quote styles so the produced
+     * string is safe to drop into attribute values quoted with either ' or ".
+     *
+     * @param mixed $value
+     * @return string
+     */
+    private function apsEscapeHtml($value)
+    {
+        if (is_array($value) || is_object($value)) {
+            return '';
+        }
+        return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    /**
+     * Validate a gateway-supplied URL and only return it if it points to a
+     * safe http(s) endpoint. Rejects javascript:, data:, vbscript:, mailto:,
+     * file:, and other exotic schemes that could produce script execution when
+     * placed in href / src attributes.
+     *
+     * Returns an empty string when the URL is not safe so the caller can
+     * suppress the enclosing tag entirely rather than fall back to a raw
+     * dangerous value.
+     *
+     * @param mixed $url
+     * @return string
+     */
+    private function apsSanitizeHttpUrl($url)
+    {
+        if (!is_string($url) || '' === $url) {
+            return '';
+        }
+        $trimmed = trim($url);
+        if ('' === $trimmed) {
+            return '';
+        }
+        if (!filter_var($trimmed, FILTER_VALIDATE_URL)) {
+            return '';
+        }
+        $scheme = parse_url($trimmed, PHP_URL_SCHEME);
+        if (!is_string($scheme)) {
+            return '';
+        }
+        $scheme = strtolower($scheme);
+        if ('http' !== $scheme && 'https' !== $scheme) {
+            return '';
+        }
+        return $trimmed;
     }
 
     /**

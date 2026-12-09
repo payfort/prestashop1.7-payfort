@@ -64,6 +64,11 @@ class AmazonpaymentservicesValidationModuleFrontController extends ModuleFrontCo
         $aps_params = Tools::getAllValues();
         if (isset($aps_params['action'])) {
             if ($aps_params['action'] == 'checkout') {
+                // CSRF protection — the checkout endpoint validates the cart,
+                // creates an order, and persists attacker-controllable payment
+                // method / integration type metadata. Reject cross-site
+                // forgeries against the victim's active PrestaShop session.
+                $this->enforceCsrfOrJsonError('checkout');
                 $this->postApsPayment();
             } elseif ($aps_params['action'] == 'offline_response') {
                 $this->responseOffline();
@@ -76,20 +81,44 @@ class AmazonpaymentservicesValidationModuleFrontController extends ModuleFrontCo
             } elseif ($aps_params['action'] == 'getInstallmentPlans') {
                 $this->getInstallmentPlans();
             } elseif ($aps_params['action'] == 'valu_customer_verify') {
+                // CSRF protection — reject cross-site forgeries against the
+                // victim's active Valu checkout session.
+                $this->enforceCsrfOrJsonError('valu_customer_verify');
                 $this->valuCustomerVerify();
             } elseif ($aps_params['action'] == 'valu_generate_otp') {
+                // CSRF protection — reject cross-site forgeries against the
+                // victim's active Valu checkout session.
+                $this->enforceCsrfOrJsonError('valu_generate_otp');
                 $this->valuGenerateOtp();
             } elseif ($aps_params['action'] == 'valu_otp_verify') {
+                // CSRF protection — reject cross-site forgeries against the
+                // victim's active Valu checkout session.
+                $this->enforceCsrfOrJsonError('valu_otp_verify');
                 $this->valuOtpVerify();
             } elseif ($aps_params['action'] == 'validate_apple_url') {
+                // CSRF protection — validateApplePayUrl issues an outbound
+                // TLS-authenticated call using the merchant's Apple Pay
+                // certificate. Block cross-site forgeries.
+                $this->enforceCsrfOrJsonError('validate_apple_url');
                 $this->validateAppleUrl();
             } elseif ($aps_params['action'] == 'send_apple_payment_aps') {
+                // CSRF protection — this endpoint submits Apple Pay payment
+                // data against the victim's active APS Apple Pay order and
+                // invokes initApplePayPayment(); reject cross-site posts.
+                $this->enforceCsrfOrJsonError('send_apple_payment_aps');
                 $this->sendApplePaymentToAps();
             } elseif ($aps_params['action']  == 'create_cart_order') {
                 $this->createCartOrder();
             } elseif ($aps_params['action'] == 'get_apple_pay_cart_data') {
+                // CSRF protection — do not let attackers probe the victim's
+                // cart totals / configured currency / address existence.
+                $this->enforceCsrfOrJsonError('get_apple_pay_cart_data');
                 $this->getApplePayCartValues();
             } elseif ($aps_params['action'] == 'validate_apple_pay_shipping_address') {
+                // CSRF protection — this endpoint mutates the victim's cart
+                // (address_delivery / address_invoice / delivery_option), so
+                // block cross-site forgeries.
+                $this->enforceCsrfOrJsonError('validate_apple_pay_shipping_address');
                 $this->validateApplePayShippingAddress();
             } elseif ($aps_params['action'] == 'displayError') {
                 $this->displayError();
@@ -885,6 +914,36 @@ class AmazonpaymentservicesValidationModuleFrontController extends ModuleFrontCo
         if (!Tools::isSubmit('csrf_token') || $token !== Tools::getToken(false)) {
             $this->aps_helper->log('SECURITY: Invalid CSRF token from IP: ' . Tools::getRemoteAddr());
             throw new Exception('Invalid CSRF token');
+        }
+    }
+
+    /**
+     * Enforce a CSRF check on the current request. If the request-supplied
+     * csrf_token is missing or does not match the value bound to the victim's
+     * session cookie, emit a JSON error and terminate the request so that the
+     * downstream handler (and its side effects, e.g. valuVerfiyOtp) is never
+     * invoked. This closes CSRF against the public Valu endpoints that mutate
+     * cookie-backed checkout session state.
+     */
+    private function enforceCsrfOrJsonError($context)
+    {
+        try {
+            $this->validateCSRFToken();
+        } catch (\Exception $e) {
+            $this->aps_helper->log(
+                'SECURITY: ' . $context . ' CSRF check failed - '
+                . $e->getMessage() . ' - IP: ' . Tools::getRemoteAddr()
+            );
+            $error_message = $this->module->l('Invalid request. Please refresh the page and try again.');
+            echo json_encode([
+                'status'        => 'error',
+                'error'         => true,
+                // The Valu JS handlers read both keys when surfacing errors,
+                // so populate both to keep the UX consistent.
+                'error_message' => $error_message,
+                'message'       => $error_message,
+            ]);
+            exit;
         }
     }
 

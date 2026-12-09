@@ -68,7 +68,7 @@ var apsPayment = (function () {
             var iFrameContent  = 'pf_iframe_content';
             var paymentFormId  = '#aps_merchant_payment_form';
 
-            $( '<iframe name="' + frame_selector + '" id="' + frame_selector + '" height="650px" frameborder="0" scrolling="no" style="display:none" onload="apsPayment.'+payment_method+'iframeLoaded(this)" ></iframe>' ).appendTo( $(iFrame).find( '#' + iFrameContent ) );
+            $( '<iframe name="' + frame_selector + '" id="' + frame_selector + '" height="650px" frameborder="0" scrolling="no" style="display:none" sandbox="allow-forms allow-scripts allow-same-origin allow-top-navigation allow-popups" onload="apsPayment.'+payment_method+'iframeLoaded(this)" ></iframe>' ).appendTo( $(iFrame).find( '#' + iFrameContent ) );
             $(iFrame).find( '.aps-iframe-spin' ).show();
             $(iFrame).find( '.aps-iframe-close' ).hide();
             $(iFrame).find( '#' + frame_selector ).attr( "src",  response.url );
@@ -468,7 +468,20 @@ var amazonpaymentservices = (function () {
                 })
                 .serialize() + '&action=checkout';
 
+            // CSRF token — sourced from the PrestaShop static token bound to
+            // the shopper's session cookie. Attached so the server-side CSRF
+            // guard on action=checkout accepts legitimate same-origin AJAX
+            // from the checkout page.
+            var aps_csrf_token = (typeof prestashop !== 'undefined' && prestashop.token)
+                ? prestashop.token
+                : ((typeof static_token !== 'undefined') ? static_token
+                    : ((typeof token !== 'undefined') ? token : ''));
+            if (aps_csrf_token) {
+                fdata += '&csrf_token=' + encodeURIComponent(aps_csrf_token);
+            }
+
             $('#alert_no_phone_number').remove();
+
 			$.ajax({
                 url : aps_front_controller,
                 type: 'POST',
@@ -712,7 +725,15 @@ $( document.body ).on(
                         down_payment : down_payment,
                         wallet_amount : wallet_amount,
                         cashback_amount : cashback_amount,
-                        action   : 'valu_customer_verify'
+                        action   : 'valu_customer_verify',
+                        // CSRF token — sourced from the PrestaShop static token
+                        // bound to the shopper's session cookie. Attached so the
+                        // server-side CSRF guard on the Valu endpoints accepts
+                        // legitimate same-origin AJAX from the checkout page.
+                        csrf_token : (typeof prestashop !== 'undefined' && prestashop.token)
+                            ? prestashop.token
+                            : ((typeof static_token !== 'undefined') ? static_token
+                                : ((typeof token !== 'undefined') ? token : ''))
                     },
                     beforeSend: function () {
                         $('.valu_customer_verify').attr('disabled', true);
@@ -756,7 +777,15 @@ $( document.body ).on(
                 type:'POST',
                 data:{
                     otp      : otp,
-                    action   : 'valu_otp_verify'
+                    action   : 'valu_otp_verify',
+                    // CSRF token — sourced from the PrestaShop static token
+                    // bound to the shopper's session cookie. Attached so the
+                    // server-side CSRF guard on valu_otp_verify accepts
+                    // legitimate same-origin AJAX from the checkout page.
+                    csrf_token : (typeof prestashop !== 'undefined' && prestashop.token)
+                        ? prestashop.token
+                        : ((typeof static_token !== 'undefined') ? static_token
+                            : ((typeof token !== 'undefined') ? token : ''))
                 },
                 success: function(response) {
                     $( '.aps-loader' ).hide();
